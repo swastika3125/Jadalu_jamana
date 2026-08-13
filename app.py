@@ -184,13 +184,21 @@ def health_check():
 def register():
     data = request.json or {}
     full_name = data.get("fullName", "").strip()
-    store_name = data.get("storeName", "").strip() or "My Kirana Store"
+    store_name = data.get("storeName", "").strip() or "Metro Retail Store"
     email = data.get("email", "").strip().lower()
     password = data.get("password", "")
     role = data.get("role", "MANAGER").upper()
 
     if not full_name or not email or not password:
         return jsonify({"error": "Full name, email, and password are required."}), 400
+
+    # Validate that Full Name contains ONLY alphabets and spaces (no numbers or special characters)
+    if not re.match(r'^[A-Za-z\s]+$', full_name):
+        return jsonify({"error": "Full Name / Username must contain ONLY alphabets (A-Z, a-z). Numbers and special characters are forbidden."}), 400
+
+    # Validate that Store / Branch Name contains ONLY alphabets and spaces
+    if store_name and not re.match(r'^[A-Za-z\s]+$', store_name):
+        return jsonify({"error": "Store / Branch Name must contain ONLY alphabets (A-Z, a-z). Numbers and special characters are forbidden."}), 400
 
     if User.query.filter_by(email=email).first():
         return jsonify({"error": f"An account with email '{email}' already exists."}), 400

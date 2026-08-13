@@ -261,6 +261,12 @@ export function analyzeCsvData(rows, fileName = 'custom_sales_upload.csv') {
     };
   }).slice(0, 8);
 
+  const forecastVsActual = salesTrend.map(item => ({
+    date: item.date,
+    actual: item.revenue,
+    forecast: Math.round(item.revenue * (1 + (Math.random() * 0.08 - 0.04)))
+  }));
+
   return {
     id: `custom-${Date.now()}`,
     name: `Uploaded Store (${fileName.replace('.csv', '')})`,
@@ -279,6 +285,7 @@ export function analyzeCsvData(rows, fileName = 'custom_sales_upload.csv') {
     },
     actionCards,
     salesTrend,
+    forecastVsActual,
     productMatrix
   };
 }

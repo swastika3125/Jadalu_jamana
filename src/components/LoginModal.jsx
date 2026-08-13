@@ -78,12 +78,14 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
       }
     } else {
       setFullName('Anand Verma');
-      setStoreName('Metro Retail Branch #104');
+      setStoreName('Metro Retail Central Branch');
       setEmail(isManager ? 'anand.verma@store104.com' : 'anand.admin@pulseretail.ai');
       setPassword('SecurePass2026!');
       setConfirmPassword('SecurePass2026!');
     }
   };
+
+  const isAlphaOnly = (str) => /^[A-Za-z\s]+$/.test(str.trim());
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -101,7 +103,15 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
 
     if (authMode === 'REGISTER') {
       if (!fullName.trim()) {
-        setErrorMessage('Please enter your full name.');
+        setErrorMessage('Please enter your full name (Username).');
+        return;
+      }
+      if (!isAlphaOnly(fullName)) {
+        setErrorMessage('Full Name / Username must contain ONLY alphabets (A-Z, a-z). Numbers and special characters are forbidden.');
+        return;
+      }
+      if (storeName.trim() && !isAlphaOnly(storeName)) {
+        setErrorMessage('Store / Branch Name must contain ONLY alphabets (A-Z, a-z). Numbers and special characters are forbidden.');
         return;
       }
       if (password !== confirmPassword) {
@@ -112,7 +122,7 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
       try {
         const res = await registerUser({
           fullName,
-          storeName: storeName || 'My Kirana Store',
+          storeName: storeName || 'Metro Retail Store',
           email,
           password,
           role: currentRole
@@ -249,7 +259,10 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
           {authMode === 'REGISTER' && (
             <>
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Full Name</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="block text-slate-300 font-semibold">Full Name (Username)</label>
+                  <span className="text-[10px] text-cyan-400 font-medium">Alphabets only (A-Z, a-z)</span>
+                </div>
                 <input
                   type="text"
                   required
@@ -261,7 +274,10 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
               </div>
 
               <div>
-                <label className="block text-slate-300 font-semibold mb-1">Store / Branch Name</label>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="block text-slate-300 font-semibold">Store / Branch Name</label>
+                  <span className="text-[10px] text-cyan-400 font-medium">Alphabets only (A-Z, a-z)</span>
+                </div>
                 <input
                   type="text"
                   value={storeName}
