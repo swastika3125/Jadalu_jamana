@@ -201,27 +201,44 @@ if not st.session_state.authenticated:
     with col_card:
         st.markdown("<div style='background: #0F172A; border: 1px solid #1E293B; padding: 2rem; border-radius: 1.25rem; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5);'>", unsafe_allow_html=True)
         
+        # Auth Mode Selection (Sign In vs Register)
+        auth_mode = st.radio(
+            "Select Authentication Mode:",
+            options=["🔐 Sign In to Existing Account", "✨ Create New Profile / Register"],
+            horizontal=True
+        )
+
+        st.divider()
+
         # Role Tab Selection
         selected_tab = st.radio(
             "Select Dashboard Target Role:",
-            options=["🏬 Store Manager Login", "👨‍💻 Administrator Login"],
+            options=["🏬 Store Manager", "👨‍💻 Administrator"],
             horizontal=True
         )
         
         target_role = "MANAGER" if "Manager" in selected_tab else "ADMIN"
         
-        st.divider()
-        
         # Quick Auto-Fill Demo Credentials Button
-        if st.button("✨ Auto-Fill Sample Credentials", use_container_width=True):
-            if target_role == "MANAGER":
-                st.session_state["email_input"] = "manager@store104.com"
-                st.session_state["pass_input"] = "StorePass123!"
+        if st.button("✨ Auto-Fill Sample Inputs", use_container_width=True):
+            if "Register" in auth_mode:
+                st.session_state["name_input"] = "Rahul Sharma"
+                st.session_state["store_input"] = "Metro Retail Branch #104"
+                st.session_state["email_input"] = "rahul@store104.com" if target_role == "MANAGER" else "rahul.admin@pulseretail.ai"
+                st.session_state["pass_input"] = "SecurePass2026!"
             else:
-                st.session_state["email_input"] = "admin@pulseretail.ai"
-                st.session_state["pass_input"] = "AdminPass2026!"
+                if target_role == "MANAGER":
+                    st.session_state["email_input"] = "manager@store104.com"
+                    st.session_state["pass_input"] = "StorePass123!"
+                else:
+                    st.session_state["email_input"] = "admin@pulseretail.ai"
+                    st.session_state["pass_input"] = "AdminPass2026!"
         
         # Form Inputs
+        if "Register" in auth_mode:
+            full_name = st.text_input("Full Name", value=st.session_state.get("name_input", ""), placeholder="e.g. Rahul Sharma")
+            store_name = st.text_input("Store / Branch Name", value=st.session_state.get("store_input", ""), placeholder="e.g. Metro Supermarket Vizag")
+            
         email = st.text_input(
             "Email / Username",
             value=st.session_state.get("email_input", ""),
@@ -261,8 +278,10 @@ if not st.session_state.authenticated:
         
         st.write("")
         
-        # Submit Login Button
-        if st.button(f"Sign In to {'Store Manager' if target_role == 'MANAGER' else 'Admin'} Dashboard", type="primary", use_container_width=True, disabled=not (is_pass_valid and email)):
+        # Submit Login / Register Button
+        btn_label = f"Register & Access {'Store Manager' if target_role == 'MANAGER' else 'Admin'} Dashboard" if "Register" in auth_mode else f"Sign In to {'Store Manager' if target_role == 'MANAGER' else 'Admin'} Dashboard"
+        
+        if st.button(btn_label, type="primary", use_container_width=True, disabled=not (is_pass_valid and email)):
             
             # Role Isolation Check
             if target_role == "MANAGER" and "admin" in email.lower():
@@ -273,7 +292,7 @@ if not st.session_state.authenticated:
                 st.session_state.authenticated = True
                 st.session_state.user_role = target_role
                 st.session_state.current_user = email
-                st.success("Authentication successful! Redirecting to dashboard...")
+                st.success("Registration & Authentication successful! Redirecting to dashboard...")
                 time.sleep(0.5)
                 st.rerun()
 

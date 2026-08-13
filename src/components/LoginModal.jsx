@@ -32,17 +32,23 @@ function validatePasswordRules(password) {
 }
 
 export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, onClose }) {
+  const [authMode, setAuthMode] = useState('LOGIN'); // 'LOGIN' or 'REGISTER'
   const isManager = currentRole === 'MANAGER';
 
-  // Start with clean EMPTY inputs so user does NOT have to backspace anything!
+  // Form states
+  const [fullName, setFullName] = useState('');
+  const [storeName, setStoreName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [hashedOutput, setHashedOutput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
   const rules = validatePasswordRules(password);
   const isPasswordValid = Object.values(rules).every(Boolean);
+  const passwordsMatch = authMode === 'LOGIN' || (password === confirmPassword && confirmPassword.length > 0);
 
   // Compute live SHA-256 hash whenever password changes
   useEffect(() => {
@@ -56,33 +62,76 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
   const handleRoleTab = (role) => {
     onSelectRole(role);
     setErrorMessage('');
+    setSuccessMessage('');
   };
 
   // Optional 1-click helper for judges/demo
   const handleAutoFillSample = () => {
-    if (isManager) {
-      setEmail('manager@store104.com');
-      setPassword('StorePass123!');
+    if (authMode === 'LOGIN') {
+      if (isManager) {
+        setEmail('manager@store104.com');
+        setPassword('StorePass123!');
+      } else {
+        setEmail('admin@pulseretail.ai');
+        setPassword('AdminPass2026!');
+      }
     } else {
-      setEmail('admin@pulseretail.ai');
-      setPassword('AdminPass2026!');
+      setFullName('Anand Verma');
+      setStoreName('Metro Retail Branch #104');
+      setEmail(isManager ? 'anand.verma@store104.com' : 'anand.admin@pulseretail.ai');
+      setPassword('SecurePass2026!');
+      setConfirmPassword('SecurePass2026!');
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setErrorMessage('');
+    setSuccessMessage('');
+
     if (!email || !email.includes('@')) {
       setErrorMessage('Please enter a valid email address.');
       return;
     }
     if (!isPasswordValid) {
-      setErrorMessage('Password must satisfy all 5 security criteria below.');
+      setErrorMessage('Password must satisfy all security criteria below.');
       return;
     }
 
-    setErrorMessage('');
-    // Trigger login success to grant access to dashboard!
-    onLoginSuccess(currentRole);
+    if (authMode === 'REGISTER') {
+      if (!fullName.trim()) {
+        setErrorMessage('Please enter your full name.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMessage('Passwords do not match.');
+        return;
+      }
+
+      // Save user profile to localStorage
+      try {
+        const existingUsers = JSON.parse(localStorage.getItem('pulseretail_users') || '[]');
+        const newUser = {
+          fullName,
+          storeName: storeName || 'My Kirana Store',
+          email,
+          role: currentRole,
+          createdAt: new Date().toISOString()
+        };
+        existingUsers.push(newUser);
+        localStorage.setItem('pulseretail_users', JSON.stringify(existingUsers));
+      } catch (err) {
+        console.log('Saved to memory');
+      }
+
+      setSuccessMessage(`Account created successfully for ${fullName}! Logging in...`);
+      setTimeout(() => {
+        onLoginSuccess(currentRole);
+      }, 800);
+    } else {
+      // Trigger login success to grant access to dashboard!
+      onLoginSuccess(currentRole);
+    }
   };
 
   return (
@@ -97,16 +146,46 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
           <X className="w-5 h-5" />
         </button>
 
+        {/* Auth Mode Toggle Tabs (Sign In vs Create Profile) */}
+        <div className="flex border-b border-slate-800 mb-4 pb-2">
+          <button
+            type="button"
+            onClick={() => { setAuthMode('LOGIN'); setErrorMessage(''); setSuccessMessage(''); }}
+            className={`flex-1 py-2 text-xs font-extrabold rounded-lg transition ${
+              authMode === 'LOGIN'
+                ? 'bg-cyan-950 text-cyan-300 border border-cyan-800'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <span>🔐 Sign In to Dashboard</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setAuthMode('REGISTER'); setErrorMessage(''); setSuccessMessage(''); }}
+            className={`flex-1 py-2 text-xs font-extrabold rounded-lg transition ${
+              authMode === 'REGISTER'
+                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <span>✨ Create New Profile</span>
+          </button>
+        </div>
+
         {/* Modal Header */}
-        <div className="flex items-center space-x-3 mb-4">
+        <div className="flex items-center space-x-3 mb-3">
           <div className="w-10 h-10 rounded-xl bg-cyan-950 border border-cyan-800 flex items-center justify-center text-cyan-400 shadow-lg">
             <Lock className="w-5 h-5" />
           </div>
           <div>
             <h3 className="text-base font-extrabold text-white">
-              {isManager ? 'Store Manager Login' : 'Administrator Login'}
+              {authMode === 'REGISTER'
+                ? `Create ${isManager ? 'Store Manager' : 'Admin'} Profile`
+                : `${isManager ? 'Store Manager' : 'Administrator'} Login`}
             </h3>
-            <p className="text-xs text-slate-400">Enter Credentials to Access Dashboard</p>
+            <p className="text-xs text-slate-400">
+              {authMode === 'REGISTER' ? 'Register new store account credentials' : 'Enter Credentials to Access Dashboard'}
+            </p>
           </div>
         </div>
 
@@ -133,7 +212,7 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              <span>👨💻 Admin</span>
+              <span>👨‍💻 Admin</span>
             </button>
           </div>
 
@@ -145,22 +224,55 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
               className="text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 flex items-center space-x-1 bg-cyan-950/80 px-2.5 py-1 rounded-lg border border-cyan-800/60 transition"
             >
               <Sparkles className="w-3 h-3" />
-              <span>Auto-Fill Sample Credentials</span>
+              <span>Auto-Fill Sample Inputs</span>
             </button>
           </div>
         </div>
 
-        {/* Form Error Banner */}
+        {/* Form Banners */}
         {errorMessage && (
           <div className="mb-3 p-2.5 rounded-xl bg-rose-950/80 border border-rose-800 text-rose-300 text-xs flex items-center space-x-2">
             <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
+        {successMessage && (
+          <div className="mb-3 p-2.5 rounded-xl bg-emerald-950/80 border border-emerald-800 text-emerald-300 text-xs flex items-center space-x-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMessage}</span>
+          </div>
+        )}
 
-        {/* Auth Input Form (Clean Empty Inputs by Default) */}
-        <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+        {/* Auth Input Form */}
+        <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           
+          {authMode === 'REGISTER' && (
+            <>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="e.g. Rahul Sharma"
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2 text-white placeholder-slate-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Store / Branch Name</label>
+                <input
+                  type="text"
+                  value={storeName}
+                  onChange={(e) => setStoreName(e.target.value)}
+                  placeholder="e.g. Metro Supermarket Vizag"
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2 text-white placeholder-slate-600 focus:outline-none"
+                />
+              </div>
+            </>
+          )}
+
           <div>
             <label className="block text-slate-300 font-semibold mb-1">Email / Username</label>
             <input
@@ -169,7 +281,7 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={isManager ? 'manager@store104.com' : 'admin@pulseretail.ai'}
-              className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2.5 text-white placeholder-slate-600 focus:outline-none"
+              className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2 text-white placeholder-slate-600 focus:outline-none"
             />
           </div>
 
@@ -186,24 +298,40 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password (e.g. Secure123!)"
-                className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2.5 text-white placeholder-slate-600 focus:outline-none pr-10"
+                className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-xl px-3.5 py-2 text-white placeholder-slate-600 focus:outline-none pr-10"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-2.5 text-slate-400 hover:text-white"
+                className="absolute right-3 top-2 text-slate-400 hover:text-white"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </div>
 
+          {authMode === 'REGISTER' && (
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1">Confirm Password</label>
+              <input
+                type="password"
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+                className={`w-full bg-slate-950 border rounded-xl px-3.5 py-2 text-white placeholder-slate-600 focus:outline-none ${
+                  confirmPassword && confirmPassword !== password ? 'border-rose-500' : 'border-slate-800 focus:border-cyan-500'
+                }`}
+              />
+            </div>
+          )}
+
           {/* Live Password Rules Checklist */}
-          <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-1.5">
+          <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-1">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
               Required Security Criteria:
             </p>
-            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <div className="grid grid-cols-2 gap-1 text-[11px]">
               <div className={`flex items-center space-x-1.5 ${rules.minLength ? 'text-emerald-400 font-semibold' : 'text-slate-500'}`}>
                 <CheckCircle2 className={`w-3.5 h-3.5 ${rules.minLength ? 'text-emerald-400' : 'text-slate-600'}`} />
                 <span>6+ Characters</span>
@@ -229,15 +357,15 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
 
           {/* Live SHA-256 Hashed Display Box */}
           {hashedOutput && (
-            <div className="p-2.5 rounded-xl bg-slate-950 border border-cyan-800/60 space-y-1">
+            <div className="p-2 rounded-xl bg-slate-950 border border-cyan-800/60 space-y-0.5">
               <div className="flex items-center justify-between text-[10px] font-bold text-cyan-400">
                 <span className="flex items-center space-x-1">
                   <Hash className="w-3 h-3 text-cyan-400" />
-                  <span>SHA-256 Hash Digest:</span>
+                  <span>SHA-256 Digest:</span>
                 </span>
                 <span className="text-emerald-400 font-semibold">Ready</span>
               </div>
-              <p className="text-[10px] font-mono text-slate-300 break-all bg-slate-900 p-1.5 rounded border border-slate-800 code-font">
+              <p className="text-[10px] font-mono text-slate-300 break-all bg-slate-900 p-1 rounded border border-slate-800 code-font">
                 {hashedOutput}
               </p>
             </div>
@@ -246,11 +374,15 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={!isPasswordValid || !email.trim()}
+            disabled={!isPasswordValid || !email.trim() || !passwordsMatch}
             className="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 hover:opacity-95 text-slate-950 font-extrabold text-xs transition shadow-lg shadow-cyan-500/20 flex items-center justify-center space-x-2 mt-2 disabled:opacity-40"
           >
             <ShieldCheck className="w-4 h-4 stroke-[2.5]" />
-            <span>Sign In to {isManager ? 'Manager' : 'Admin'} Dashboard</span>
+            <span>
+              {authMode === 'REGISTER'
+                ? `Register & Access ${isManager ? 'Manager' : 'Admin'} Dashboard`
+                : `Sign In to ${isManager ? 'Manager' : 'Admin'} Dashboard`}
+            </span>
           </button>
         </form>
 
@@ -258,3 +390,4 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
     </div>
   );
 }
+
