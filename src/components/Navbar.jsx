@@ -100,6 +100,16 @@ export default function Navbar({
                 </div>
               )}
 
+              {/* Upload CSV Spreadsheet Button */}
+              <button
+                onClick={onResetToUpload}
+                title="Upload & Import new CSV spreadsheet"
+                className="flex items-center space-x-1.5 text-xs font-bold text-slate-950 bg-gradient-to-r from-cyan-400 via-sky-300 to-emerald-400 hover:opacity-95 px-3 py-1.5 rounded-xl shadow-md shadow-cyan-500/20 transition transform active:scale-95 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Upload CSV</span>
+              </button>
+
               {/* Download Raw CSV */}
               {currentStore && (
                 <button

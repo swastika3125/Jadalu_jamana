@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Upload, FileSpreadsheet, ArrowRight, Sparkles, CheckCircle2, ShieldCheck, Zap, AlertCircle } from 'lucide-react';
 import { SAMPLE_STORES } from '../data/sampleData';
 import { parseCustomCsv } from '../services/csvParser';
+import { uploadCSVToBackend } from '../services/api';
 
 export default function UploadHero({ onStoreLoaded }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -19,6 +20,9 @@ export default function UploadHero({ onStoreLoaded }) {
     setLoading(true);
     setError(null);
     try {
+      // Send to Flask backend API
+      uploadCSVToBackend(file).catch(err => console.log('Backend sync warning:', err));
+      
       const parsedStore = await parseCustomCsv(file);
       onStoreLoaded(parsedStore);
     } catch (err) {

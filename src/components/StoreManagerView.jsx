@@ -92,6 +92,31 @@ export default function StoreManagerView({ currentStore, onExecuteAction, onSele
         </div>
       </div>
 
+      {/* CSV Data Explanation & Direct Upload Action Banner */}
+      <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/60 via-slate-900 to-indigo-950/60 border border-cyan-800/60 flex flex-col md:flex-row items-center justify-between gap-4 glass-panel">
+        <div className="flex items-center space-x-3.5">
+          <div className="w-10 h-10 rounded-xl bg-cyan-950 border border-cyan-700 flex items-center justify-center text-cyan-300 shrink-0 shadow-lg">
+            <Sparkles className="w-5 h-5 stroke-[2.5]" />
+          </div>
+          <div>
+            <h4 className="text-sm font-extrabold text-white">How CSV Sales Data is Analyzed by PulseRetail AI</h4>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Upload any raw Excel/CSV spreadsheet. Our Pandas & Flask engine standardizes headers, calculates <strong>Total Sales (₹)</strong>, <strong>Gross Profit (₹)</strong>, flags <strong>Dead Stock Trapped Cash</strong>, and generates 1-click Action Cards.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center space-x-2 shrink-0">
+          <a
+            href="http://localhost:5000/api/export-csv"
+            download
+            className="text-xs font-bold px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 transition flex items-center space-x-1.5"
+          >
+            <span>📥 Export Enriched CSV</span>
+          </a>
+        </div>
+      </div>
+
       {/* Top Sales & Risk KPIs (Rupee Currency) */}
       <KpiGrid metrics={currentStore.metrics} currency="₹" />
 

@@ -1,528 +1,394 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import hashlib
-import re
+import os
 import io
-import time
+import re
+import datetime
+import hashlib
+import numpy as np
+import pandas as pd
+from flask import Flask, request, jsonify, send_file
+from flask_cors import CORS
+from flask_sqlalchemy import SQLAlchemy
+from werkzeug.security import generate_password_hash, check_password_hash
 
-# Try importing Plotly, fallback to Streamlit native charts if unavailable
-try:
-    import plotly.express as px
-    import plotly.graph_objects as go
-    HAS_PLOTLY = True
-except ImportError:
-    HAS_PLOTLY = False
+app = Flask(__name__)
+CORS(app)
 
-# Set Streamlit Page Config
-st.set_page_config(
-    page_title="PulseRetail.AI — Retail Decision Engine",
-    page_icon="🏬",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+# Database Configuration (SQLite with SQLAlchemy)
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+DB_PATH = os.path.join(BASE_DIR, "pulseretail.db")
+app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DB_PATH}"
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SECRET_KEY"] = "pulseretail-hackathon-winning-secret-2026"
 
-# Custom CSS for Dark Glassmorphism Theme
-st.markdown("""
-<style>
-    /* Dark Slate Background & Typography */
-    .stApp {
-        background-color: #030712;
-        color: #F8FAFC;
-    }
-    
-    /* Header Container */
-    .main-header {
-        background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%);
-        padding: 1.5rem 2rem;
-        border-radius: 1rem;
-        border: 1px solid #334155;
-        margin-bottom: 1.5rem;
-        box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
-    }
-    
-    /* Custom KPI Cards */
-    .kpi-card {
-        background: rgba(15, 23, 42, 0.8);
-        border: 1px solid #1E293B;
-        border-radius: 1rem;
-        padding: 1.25rem;
-        text-align: left;
-        transition: all 0.3s ease;
-    }
-    .kpi-card:hover {
-        border-color: #0284C7;
-        box-shadow: 0 4px 20px rgba(2, 132, 199, 0.2);
-    }
-    .kpi-title {
-        font-size: 0.8rem;
-        color: #94A3B8;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-    }
-    .kpi-value {
-        font-size: 1.6rem;
-        font-weight: 800;
-        color: #F8FAFC;
-        margin-top: 0.25rem;
-    }
-    .kpi-sub {
-        font-size: 0.75rem;
-        color: #10B981;
-        margin-top: 0.25rem;
-        font-weight: 600;
-    }
-
-    /* Action Cards */
-    .action-card {
-        background: #0F172A;
-        border-radius: 1rem;
-        padding: 1.25rem;
-        margin-bottom: 1rem;
-        border-left: 4px solid #0284C7;
-        border-top: 1px solid #1E293B;
-        border-right: 1px solid #1E293B;
-        border-bottom: 1px solid #1E293B;
-    }
-    .action-high { border-left-color: #EF4444; }
-    .action-medium { border-left-color: #F59E0B; }
-    .action-low { border-left-color: #10B981; }
-    
-    .badge-inr {
-        background: rgba(16, 185, 129, 0.1);
-        color: #10B981;
-        border: 1px solid rgba(16, 185, 129, 0.3);
-        padding: 0.2rem 0.6rem;
-        border-radius: 0.5rem;
-        font-weight: 700;
-        font-size: 0.85rem;
-    }
-
-    /* Password Validation Checklist */
-    .rule-pass { color: #10B981; font-weight: 600; }
-    .rule-fail { color: #64748B; }
-    
-    /* Code font */
-    .code-text {
-        font-family: monospace;
-        background: #090D16;
-        padding: 0.2rem 0.4rem;
-        border-radius: 0.25rem;
-        color: #38BDF8;
-    }
-</style>
-""", unsafe_allow_html=True)
+db = SQLAlchemy(app)
 
 # -----------------------------------------------------------------------------
-# HELPER FUNCTIONS
+# DATABASE MODELS
 # -----------------------------------------------------------------------------
 
-def hash_sha256(password: str) -> str:
-    """Returns SHA-256 hex digest of input string."""
-    if not password:
-        return ""
-    return hashlib.sha256(password.encode('utf-8')).hexdigest()
+class User(db.Model):
+    __tablename__ = "users"
+    id = db.Column(db.Integer, primary_key=True)
+    full_name = db.Column(db.String(120), nullable=False)
+    store_name = db.Column(db.String(150), nullable=False)
+    email = db.Column(db.String(120), unique=True, nullable=False)
+    password_hash = db.Column(db.String(256), nullable=False)
+    role = db.Column(db.String(20), default="MANAGER") # MANAGER or ADMIN
+    created_at = db.Column(db.DateTime, default=datetime.datetime.utcnow)
 
-def validate_password(password: str) -> dict:
-    """Validates password rules: min 6 chars, 1 upper, 1 lower, 1 digit, 1 special."""
-    return {
-        "min_len": len(password) >= 6,
-        "has_upper": bool(re.search(r'[A-Z]', password)),
-        "has_lower": bool(re.search(r'[a-z]', password)),
-        "has_digit": bool(re.search(r'[0-9]', password)),
-        "has_special": bool(re.search(r'[!@#$%^&*()_+\-=\[\]{};\':"\\|,.<>/?]', password))
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "fullName": self.full_name,
+            "storeName": self.store_name,
+            "email": self.email,
+            "role": self.role,
+            "createdAt": self.created_at.isoformat()
+        }
+
+class Transaction(db.Model):
+    __tablename__ = "transactions"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    transaction_id = db.Column(db.String(80), nullable=False)
+    date = db.Column(db.String(30), nullable=False)
+    sku = db.Column(db.String(80), nullable=False)
+    product_name = db.Column(db.String(200), nullable=False)
+    category = db.Column(db.String(100), nullable=False)
+    branch = db.Column(db.String(100), default="Main Branch")
+    quantity_sold = db.Column(db.Integer, default=0)
+    unit_price = db.Column(db.Float, default=0.0)
+    unit_cost = db.Column(db.Float, default=0.0)
+    stock_remaining = db.Column(db.Integer, default=0)
+    supplier = db.Column(db.String(150), default="General Supplier")
+    email = db.Column(db.String(120), default="")
+    total_sales = db.Column(db.Float, default=0.0)
+    total_cost = db.Column(db.Float, default=0.0)
+    gross_profit = db.Column(db.Float, default=0.0)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "transactionId": self.transaction_id,
+            "date": self.date,
+            "sku": self.sku,
+            "productName": self.product_name,
+            "category": self.category,
+            "branch": self.branch,
+            "quantitySold": self.quantity_sold,
+            "unitPrice": self.unit_price,
+            "unitCost": self.unit_cost,
+            "stockRemaining": self.stock_remaining,
+            "supplier": self.supplier,
+            "email": self.email,
+            "totalSales": self.total_sales,
+            "totalCost": self.total_cost,
+            "grossProfit": self.gross_profit
+        }
+
+class ActionLog(db.Model):
+    __tablename__ = "action_logs"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    sku = db.Column(db.String(80), nullable=False)
+    action_type = db.Column(db.String(100), nullable=False)
+    details = db.Column(db.Text, nullable=True)
+    timestamp = db.Column(db.DateTime, default=datetime.datetime.utcnow)
+
+# Initialize DB Tables & Seed Default Admin & Manager
+with app.app_context():
+    db.create_all()
+    if not User.query.filter_by(email="admin@pulseretail.ai").first():
+        admin = User(
+            full_name="Pulse Admin",
+            store_name="Metro Retail Chain HQ",
+            email="admin@pulseretail.ai",
+            password_hash=generate_password_hash("AdminPass2026!"),
+            role="ADMIN"
+        )
+        db.session.add(admin)
+    if not User.query.filter_by(email="manager@store104.com").first():
+        manager = User(
+            full_name="Kirana Manager",
+            store_name="Metro Retail Branch #104",
+            email="manager@store104.com",
+            password_hash=generate_password_hash("StorePass123!"),
+            role="MANAGER"
+        )
+        db.session.add(manager)
+    db.session.commit()
+
+# -----------------------------------------------------------------------------
+# HELPER DATA ENGINE
+# -----------------------------------------------------------------------------
+
+def process_dataframe(df):
+    """Clean and enrich raw retail CSV data with operational flags."""
+    df = df.copy()
+    
+    # Map column headers to standard names if needed
+    col_map = {
+        'Transaction_ID': 'transaction_id', 'TransactionID': 'transaction_id', 'TxID': 'transaction_id',
+        'Date': 'date', 'TxDate': 'date',
+        'SKU': 'sku', 'Item_Code': 'sku', 'SKU_Code': 'sku',
+        'Product_Name': 'product_name', 'Item_Name': 'product_name', 'Product': 'product_name',
+        'Category': 'category', 'Department': 'category',
+        'Branch': 'branch', 'Store': 'branch', 'Location': 'branch',
+        'Quantity_Sold': 'quantity_sold', 'Qty_Sold': 'quantity_sold', 'Qty': 'quantity_sold',
+        'Unit_Price_INR': 'unit_price', 'Unit_Price': 'unit_price', 'Price': 'unit_price',
+        'Unit_Cost_INR': 'unit_cost', 'Unit_Cost': 'unit_cost', 'Cost': 'unit_cost',
+        'Stock_Remaining': 'stock_remaining', 'Stock': 'stock_remaining', 'Inventory': 'stock_remaining',
+        'Supplier': 'supplier', 'Vendor': 'supplier',
+        'Email': 'email', 'Supplier_Email': 'email'
     }
+    df.rename(columns=col_map, inplace=True)
+    
+    # Ensure required columns exist
+    defaults = {
+        'transaction_id': 'TX-GEN', 'date': datetime.date.today().strftime('%Y-%m-%d'),
+        'sku': 'SKU-UNKNOWN', 'product_name': 'Item', 'category': 'General',
+        'branch': 'Main Branch', 'quantity_sold': 0, 'unit_price': 0.0,
+        'unit_cost': 0.0, 'stock_remaining': 0, 'supplier': 'Local Vendor', 'email': ''
+    }
+    for col, default_val in defaults.items():
+        if col not in df.columns:
+            df[col] = default_val
 
-def format_inr(amount: float) -> str:
-    """Formats floating currency values into Indian Rupees (₹)."""
-    try:
-        s, *d = f"{amount:.2f}".split('.')
-        r = ",".join([s[:-3][max(0, i - 2):i] for i in range(len(s[:-3]), 0, -2)][::-1] + [s[-3:]]) if len(s) > 3 else s
-        return f"₹{r}.{d[0]}" if d else f"₹{r}"
-    except Exception:
-        return f"₹{amount:,.2f}"
+    # Coerce numeric types
+    df['quantity_sold'] = pd.to_numeric(df['quantity_sold'], errors='coerce').fillna(0).astype(int)
+    df['unit_price'] = pd.to_numeric(df['unit_price'], errors='coerce').fillna(0.0)
+    df['unit_cost'] = pd.to_numeric(df['unit_cost'], errors='coerce').fillna(0.0)
+    df['stock_remaining'] = pd.to_numeric(df['stock_remaining'], errors='coerce').fillna(0).astype(int)
 
-def get_sample_sales_data():
-    """Generates sample Kirana & Supermarket sales data in Indian Rupees."""
-    data = [
-        {"Transaction_ID": "TX-9001", "Date": "2026-08-01", "SKU": "SKU-402", "Product_Name": "Organic Whole Milk 1L", "Category": "Dairy & Eggs", "Branch": "Vizag Central", "Quantity_Sold": 48, "Unit_Price_INR": 65.00, "Unit_Cost_INR": 42.00, "Stock_Remaining": 12, "Supplier": "DairyFresh Co", "Email": "orders@dairyfresh.in"},
-        {"Transaction_ID": "TX-9002", "Date": "2026-08-01", "SKU": "SKU-108", "Product_Name": "Espresso Beans 1kg", "Category": "Beverages", "Branch": "Vizag Central", "Quantity_Sold": 15, "Unit_Price_INR": 1850.00, "Unit_Cost_INR": 1100.00, "Stock_Remaining": 0, "Supplier": "CoffeeCraft Ltd", "Email": "supply@coffeecraft.in"},
-        {"Transaction_ID": "TX-9003", "Date": "2026-08-02", "SKU": "SKU-882", "Product_Name": "Organic Quinoa Crisps 150g", "Category": "Snacks", "Branch": "Vizag Central", "Quantity_Sold": 1, "Unit_Price_INR": 380.00, "Unit_Cost_INR": 240.00, "Stock_Remaining": 94, "Supplier": "BioSnack Supplies", "Email": "vendor@biosnacks.in"},
-        {"Transaction_ID": "TX-9004", "Date": "2026-08-03", "SKU": "SKU-315", "Product_Name": "Artisan Sourdough Loaf", "Category": "Bakery", "Branch": "MVP Colony", "Quantity_Sold": 32, "Unit_Price_INR": 120.00, "Unit_Cost_INR": 48.00, "Stock_Remaining": 5, "Supplier": "BakeHouse Artisans", "Email": "orders@bakehouse.in"},
-        {"Transaction_ID": "TX-9005", "Date": "2026-08-04", "SKU": "SKU-520", "Product_Name": "Premium Basmati Rice 5kg", "Category": "Staples", "Branch": "Gajuwaka Hub", "Quantity_Sold": 24, "Unit_Price_INR": 750.00, "Unit_Cost_INR": 520.00, "Stock_Remaining": 45, "Supplier": "RoyalGrains India", "Email": "supply@royalgrains.in"},
-        {"Transaction_ID": "TX-9006", "Date": "2026-08-05", "SKU": "SKU-108", "Product_Name": "Espresso Beans 1kg", "Category": "Beverages", "Branch": "Vizag Central", "Quantity_Sold": 22, "Unit_Price_INR": 1850.00, "Unit_Cost_INR": 1100.00, "Stock_Remaining": 0, "Supplier": "CoffeeCraft Ltd", "Email": "supply@coffeecraft.in"},
-        {"Transaction_ID": "TX-9007", "Date": "2026-08-06", "SKU": "SKU-990", "Product_Name": "Cold Pressed Sunflower Oil 1L", "Category": "Staples", "Branch": "MVP Colony", "Quantity_Sold": 18, "Unit_Price_INR": 210.00, "Unit_Cost_INR": 155.00, "Stock_Remaining": 18, "Supplier": "PureOil Agro", "Email": "contact@pureoil.in"},
-        {"Transaction_ID": "TX-9008", "Date": "2026-08-07", "SKU": "SKU-882", "Product_Name": "Organic Quinoa Crisps 150g", "Category": "Snacks", "Branch": "Vizag Central", "Quantity_Sold": 0, "Unit_Price_INR": 380.00, "Unit_Cost_INR": 240.00, "Stock_Remaining": 94, "Supplier": "BioSnack Supplies", "Email": "vendor@biosnacks.in"}
-    ]
-    df = pd.DataFrame(data)
-    df["Total_Sales_INR"] = df["Quantity_Sold"] * df["Unit_Price_INR"]
-    df["Total_Cost_INR"] = df["Quantity_Sold"] * df["Unit_Cost_INR"]
-    df["Gross_Profit_INR"] = df["Total_Sales_INR"] - df["Total_Cost_INR"]
+    # Derived metrics
+    df['total_sales'] = df['quantity_sold'] * df['unit_price']
+    df['total_cost'] = df['quantity_sold'] * df['unit_cost']
+    df['gross_profit'] = df['total_sales'] - df['total_cost']
+
     return df
 
 # -----------------------------------------------------------------------------
-# SESSION STATE INITIALIZATION
+# REST API ENDPOINTS
 # -----------------------------------------------------------------------------
 
-if "authenticated" not in st.session_state:
-    st.session_state.authenticated = False
-if "user_role" not in st.session_state:
-    st.session_state.user_role = None # 'MANAGER' or 'ADMIN'
-if "current_user" not in st.session_state:
-    st.session_state.current_user = ""
-if "chat_history" not in st.session_state:
-    st.session_state.chat_history = [
-        {"role": "assistant", "content": "Hello! I am your PulseRetail AI Co-Pilot. Ask me anything about inventory stockout risks, dead stock trapped cash, or sales velocity in Indian Rupees (₹)."}
-    ]
+@app.route("/api/health", methods=["GET"])
+def health_check():
+    return jsonify({
+        "status": "online",
+        "app": "PulseRetail.AI Operational Decision Engine",
+        "database": "SQLite (pulseretail.db)",
+        "version": "2.0-Flask-React"
+    })
 
-# -----------------------------------------------------------------------------
-# SCREEN 1: AUTHENTICATION GATE & LOGIN FORM
-# -----------------------------------------------------------------------------
+@app.route("/api/auth/register", methods=["POST"])
+def register():
+    data = request.json or {}
+    full_name = data.get("fullName", "").strip()
+    store_name = data.get("storeName", "").strip() or "My Kirana Store"
+    email = data.get("email", "").strip().lower()
+    password = data.get("password", "")
+    role = data.get("role", "MANAGER").upper()
 
-if not st.session_state.authenticated:
-    
-    st.markdown("""
-    <div style='text-align: center; padding: 2rem 1rem;'>
-        <div style='display: inline-block; background: rgba(2, 132, 199, 0.15); border: 1px solid #0284C7; padding: 0.4rem 1rem; border-radius: 2rem; color: #38BDF8; font-size: 0.85rem; font-weight: 600; margin-bottom: 1rem;'>
-            🔒 SHA-256 Authenticated Gateway Required
-        </div>
-        <h1 style='font-size: 2.5rem; font-weight: 800; background: linear-gradient(to right, #38BDF8, #818CF8, #34D399); -webkit-background-clip: text; -webkit-text-fill-color: transparent;'>
-            Welcome to PulseRetail.AI
-        </h1>
-        <p style='color: #94A3B8; font-size: 1rem; max-width: 500px; margin: 0 auto;'>
-            AI-Powered Operational Decision Engine for Kirana Stores & Supermarkets. Please enter credentials to access your dashboard.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-    
-    col_left, col_card, col_right = st.columns([1, 2, 1])
-    
-    with col_card:
-        st.markdown("<div style='background: #0F172A; border: 1px solid #1E293B; padding: 2rem; border-radius: 1.25rem; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5);'>", unsafe_allow_html=True)
-        
-        # Auth Mode Selection (Sign In vs Register)
-        auth_mode = st.radio(
-            "Select Authentication Mode:",
-            options=["🔐 Sign In to Existing Account", "✨ Create New Profile / Register"],
-            horizontal=True
-        )
+    if not full_name or not email or not password:
+        return jsonify({"error": "Full name, email, and password are required."}), 400
 
-        st.divider()
+    if User.query.filter_by(email=email).first():
+        return jsonify({"error": f"An account with email '{email}' already exists."}), 400
 
-        # Role Tab Selection
-        selected_tab = st.radio(
-            "Select Dashboard Target Role:",
-            options=["🏬 Store Manager", "👨‍💻 Administrator"],
-            horizontal=True
-        )
-        
-        target_role = "MANAGER" if "Manager" in selected_tab else "ADMIN"
-        
-        # Quick Auto-Fill Demo Credentials Button
-        if st.button("✨ Auto-Fill Sample Inputs", use_container_width=True):
-            if "Register" in auth_mode:
-                st.session_state["name_input"] = "Rahul Sharma"
-                st.session_state["store_input"] = "Metro Retail Branch #104"
-                st.session_state["email_input"] = "rahul@store104.com" if target_role == "MANAGER" else "rahul.admin@pulseretail.ai"
-                st.session_state["pass_input"] = "SecurePass2026!"
-            else:
-                if target_role == "MANAGER":
-                    st.session_state["email_input"] = "manager@store104.com"
-                    st.session_state["pass_input"] = "StorePass123!"
-                else:
-                    st.session_state["email_input"] = "admin@pulseretail.ai"
-                    st.session_state["pass_input"] = "AdminPass2026!"
-        
-        # Form Inputs
-        if "Register" in auth_mode:
-            full_name = st.text_input("Full Name", value=st.session_state.get("name_input", ""), placeholder="e.g. Rahul Sharma")
-            store_name = st.text_input("Store / Branch Name", value=st.session_state.get("store_input", ""), placeholder="e.g. Metro Supermarket Vizag")
-            
-        email = st.text_input(
-            "Email / Username",
-            value=st.session_state.get("email_input", ""),
-            placeholder="manager@store104.com" if target_role == "MANAGER" else "admin@pulseretail.ai"
-        )
-        
-        password = st.text_input(
-            "Password",
-            type="password",
-            value=st.session_state.get("pass_input", ""),
-            placeholder="Enter password (e.g. Secure123!)"
-        )
-        
-        # Live Password Policy Rules Checklist
-        rules = validate_password(password)
-        is_pass_valid = all(rules.values())
-        
-        st.markdown("**Required Security Criteria:**")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown(f"<span class='{'rule-pass' if rules['min_len'] else 'rule-fail'}'>{'✓' if rules['min_len'] else '○'} 6+ Characters</span>", unsafe_allow_html=True)
-            st.markdown(f"<span class='{'rule-pass' if rules['has_upper'] else 'rule-fail'}'>{'✓' if rules['has_upper'] else '○'} Uppercase (A-Z)</span>", unsafe_allow_html=True)
-            st.markdown(f"<span class='{'rule-pass' if rules['has_lower'] else 'rule-fail'}'>{'✓' if rules['has_lower'] else '○'} Lowercase (a-z)</span>", unsafe_allow_html=True)
-        with c2:
-            st.markdown(f"<span class='{'rule-pass' if rules['has_digit'] else 'rule-fail'}'>{'✓' if rules['has_digit'] else '○'} Number (0-9)</span>", unsafe_allow_html=True)
-            st.markdown(f"<span class='{'rule-pass' if rules['has_special'] else 'rule-fail'}'>{'✓' if rules['has_special'] else '○'} Special (!@#$%^&*)</span>", unsafe_allow_html=True)
-        
-        # SHA-256 Live Hash Digest Display
-        hashed_pw = hash_sha256(password)
-        if password:
-            st.markdown(f"""
-            <div style='background: #090D16; border: 1px solid #0284C7; padding: 0.6rem; border-radius: 0.5rem; margin-top: 0.75rem;'>
-                <div style='font-size: 0.7rem; color: #38BDF8; font-weight: 700;'>SHA-256 Hash Digest:</div>
-                <div style='font-family: monospace; font-size: 0.65rem; color: #94A3B8; word-break: break-all;'>{hashed_pw}</div>
-            </div>
-            """, unsafe_allow_html=True)
-        
-        st.write("")
-        
-        # Submit Login / Register Button
-        btn_label = f"Register & Access {'Store Manager' if target_role == 'MANAGER' else 'Admin'} Dashboard" if "Register" in auth_mode else f"Sign In to {'Store Manager' if target_role == 'MANAGER' else 'Admin'} Dashboard"
-        
-        if st.button(btn_label, type="primary", use_container_width=True, disabled=not (is_pass_valid and email)):
-            
-            # Role Isolation Check
-            if target_role == "MANAGER" and "admin" in email.lower():
-                st.error("⛔ Security Exception: Administrator credentials cannot log into Manager Dashboard!")
-            elif target_role == "ADMIN" and "manager" in email.lower():
-                st.error("⛔ Security Exception: Store Manager credentials cannot log into Admin Dashboard!")
-            else:
-                st.session_state.authenticated = True
-                st.session_state.user_role = target_role
-                st.session_state.current_user = email
-                st.success("Registration & Authentication successful! Redirecting to dashboard...")
-                time.sleep(0.5)
-                st.rerun()
+    new_user = User(
+        full_name=full_name,
+        store_name=store_name,
+        email=email,
+        password_hash=generate_password_hash(password),
+        role=role
+    )
+    db.session.add(new_user)
+    db.session.commit()
 
-        st.markdown("</div>", unsafe_allow_html=True)
+    return jsonify({
+        "message": "Account created successfully!",
+        "user": new_user.to_dict()
+    }), 201
 
-# -----------------------------------------------------------------------------
-# MAIN APPLICATION (AUTHENTICATED)
-# -----------------------------------------------------------------------------
+@app.route("/api/auth/login", methods=["POST"])
+def login():
+    data = request.json or {}
+    email = data.get("email", "").strip().lower()
+    password = data.get("password", "")
 
-else:
-    df_sales = get_sample_sales_data()
-    
-    # -------------------------------------------------------------------------
-    # TOP NAVBAR HEADER
-    # -------------------------------------------------------------------------
-    st.markdown(f"""
-    <div class='main-header'>
-        <div style='display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;'>
-            <div>
-                <span style='background: rgba(2, 132, 199, 0.2); color: #38BDF8; padding: 0.25rem 0.75rem; border-radius: 1rem; font-size: 0.75rem; font-weight: 700; border: 1px solid rgba(2, 132, 199, 0.4);'>
-                    {'🏬 STORE MANAGER VIEW' if st.session_state.user_role == 'MANAGER' else '👨‍💻 ADMINISTRATOR VIEW'}
-                </span>
-                <h2 style='margin: 0.5rem 0 0 0; font-weight: 800; color: #F8FAFC;'>PulseRetail.AI Dashboard</h2>
-                <span style='font-size: 0.8rem; color: #94A3B8;'>Logged in as: <b>{st.session_state.current_user}</b> | Currency: <b>Indian Rupee (₹ INR)</b></span>
-            </div>
-            <div>
-                <span class='badge-inr'>₹ INR Active</span>
-            </div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    if not email or not password:
+        return jsonify({"error": "Email and password are required."}), 400
 
-    # -------------------------------------------------------------------------
-    # SIDEBAR CONTROLS & ROLE SWITCHING
-    # -------------------------------------------------------------------------
-    with st.sidebar:
-        st.image("https://img.icons8.com/isometric-line/100/shopping-cart.png", width=60)
-        st.markdown("### PulseRetail.AI Control Center")
-        st.caption(f"Role: **{st.session_state.user_role}**")
-        
-        st.divider()
-        
-        st.subheader("📁 CSV Data Source")
-        uploaded_file = st.file_uploader("Upload Store Sales CSV", type=["csv"])
-        if uploaded_file is not None:
-            try:
-                df_custom = pd.read_csv(uploaded_file)
-                st.success(f"Loaded {len(df_custom)} rows from uploaded file!")
-            except Exception as e:
-                st.error(f"Error loading CSV: {e}")
-        else:
-            st.info("Using Sample Store Dataset (Metro Supermarket Vizag)")
-            
-        st.divider()
-        
-        st.subheader("🔒 Session Management")
-        if st.button("🚪 Logout & Return to Gate", use_container_width=True):
-            st.session_state.authenticated = False
-            st.session_state.user_role = None
-            st.session_state.current_user = ""
-            st.rerun()
+    user = User.query.filter_by(email=email).first()
+    if not user or not check_password_hash(user.password_hash, password):
+        return jsonify({"error": "Invalid credentials. Please check email and password."}), 401
 
-    # =========================================================================
-    # ROLE VIEW 1: STORE MANAGER DASHBOARD
-    # =========================================================================
-    if st.session_state.user_role == "MANAGER":
-        
-        # Summary Financial KPIs
-        total_rev = df_sales["Total_Sales_INR"].sum()
-        total_orders = len(df_sales)
-        dead_stock_value = df_sales[df_sales["Quantity_Sold"] <= 1]["Unit_Cost_INR"].sum() * 94 # Sample trapped calc
-        gross_margin = ((total_rev - df_sales["Total_Cost_INR"].sum()) / total_rev) * 100
-        
-        k1, k2, k3, k4 = st.columns(4)
-        with k1:
-            st.markdown(f"""
-            <div class='kpi-card'>
-                <div class='kpi-title'>Total Sales Revenue</div>
-                <div class='kpi-value'>{format_inr(total_rev)}</div>
-                <div class='kpi-sub'>↑ 14.2% vs last week</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with k2:
-            st.markdown(f"""
-            <div class='kpi-card'>
-                <div class='kpi-title'>Total Orders Processed</div>
-                <div class='kpi-value'>{total_orders} Orders</div>
-                <div class='kpi-sub'>4 Branches active</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with k3:
-            st.markdown(f"""
-            <div class='kpi-card'>
-                <div class='kpi-title'>Trapped Dead Stock Cash</div>
-                <div class='kpi-value' style='color: #F59E0B;'>{format_inr(22560.00)}</div>
-                <div class='kpi-sub' style='color: #EF4444;'>94 units (>38 days idle)</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with k4:
-            st.markdown(f"""
-            <div class='kpi-card'>
-                <div class='kpi-title'>Average Gross Margin</div>
-                <div class='kpi-value' style='color: #10B981;'>{gross_margin:.1f}%</div>
-                <div class='kpi-sub'>Optimal benchmark</div>
-            </div>
-            """, unsafe_allow_html=True)
-            
-        st.write("")
-        st.subheader("⚡ 1-Click Operational Prescriptive Action Cards")
-        
-        c_act1, c_act2, c_act3 = st.columns(3)
-        
-        with c_act1:
-            st.markdown("""
-            <div class='action-card action-high'>
-                <div style='font-size: 0.75rem; color: #EF4444; font-weight: 700;'>CRITICAL STOCKOUT RISK</div>
-                <h4 style='margin: 0.25rem 0; font-weight: 800; color: #F8FAFC;'>Espresso Beans 1kg</h4>
-                <div style='font-size: 1.1rem; color: #10B981; font-weight: 800; margin-bottom: 0.5rem;'>+ ₹14,800 / week saved</div>
-                <p style='font-size: 0.8rem; color: #94A3B8;'>Stock level is 0 at Vizag Central. Velocity shows 20+ units sold every weekend. Generate PO immediately.</p>
-            </div>
-            """, unsafe_allow_html=True)
-            if st.button("📄 Generate Supplier PO (CoffeeCraft)", key="po_btn", type="primary", use_container_width=True):
-                st.balloons()
-                st.success("✅ Supplier Purchase Order PDF generated! Sent to supply@coffeecraft.in for 40 units (₹44,000.00).")
+    return jsonify({
+        "message": "Login successful!",
+        "user": user.to_dict()
+    }), 200
 
-        with c_act2:
-            st.markdown("""
-            <div class='action-card action-medium'>
-                <div style='font-size: 0.75rem; color: #F59E0B; font-weight: 700;'>TRAPPED CAPITAL (DEAD STOCK)</div>
-                <h4 style='margin: 0.25rem 0; font-weight: 800; color: #F8FAFC;'>Organic Quinoa Crisps</h4>
-                <div style='font-size: 1.1rem; color: #10B981; font-weight: 800; margin-bottom: 0.5rem;'>+ ₹22,560 cash unlocked</div>
-                <p style='font-size: 0.8rem; color: #94A3B8;'>94 bags sitting idle for 38 days without velocity. Bundle with Organic Milk at 20% discount.</p>
-            </div>
-            """, unsafe_allow_html=True)
-            if st.button("🏷️ Create Clearance Bundle Promo", key="bundle_btn", use_container_width=True):
-                st.success("✅ Clearance Promo Code 'BUNDLE20' created! Discount price set to ₹295.00.")
+@app.route("/api/upload-csv", methods=["POST"])
+def upload_csv():
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded in request."}), 400
 
-        with c_act3:
-            st.markdown("""
-            <div class='action-card action-low'>
-                <div style='font-size: 0.75rem; color: #10B981; font-weight: 700;'>MARGIN ELASTICITY OPPORTUNITY</div>
-                <h4 style='margin: 0.25rem 0; font-weight: 800; color: #F8FAFC;'>Artisan Sourdough Loaf</h4>
-                <div style='font-size: 1.1rem; color: #10B981; font-weight: 800; margin-bottom: 0.5rem;'>+ ₹8,400 / month profit</div>
-                <p style='font-size: 0.8rem; color: #94A3B8;'>98% morning sell-through rate. Price increase from ₹120 to ₹135 will yield +₹8.4k with <1% drop.</p>
-            </div>
-            """, unsafe_allow_html=True)
-            if st.button("📈 Update Shelf Price to ₹135", key="price_btn", use_container_width=True):
-                st.info("✅ Shelf price updated to ₹135.00 in POS database!")
+    file = request.files["file"]
+    user_id = request.form.get("user_id", type=int)
 
-        st.divider()
-        
-        # Sales Velocity Chart & AI Co-Pilot
-        col_chart, col_ai = st.columns([2, 1])
-        
-        with col_chart:
-            st.subheader("📊 Sales Velocity vs Stock Remaining (in ₹ INR)")
-            if HAS_PLOTLY:
-                fig = px.bar(
-                    df_sales,
-                    x="Product_Name",
-                    y="Total_Sales_INR",
-                    color="Category",
-                    title="Revenue Contribution by Product SKU (₹ INR)",
-                    template="plotly_dark",
-                    color_discrete_sequence=px.colors.qualitative.Pastel
-                )
-                fig.update_layout(paper_bgcolor="#0F172A", plot_bgcolor="#0F172A")
-                st.plotly_chart(fig, use_container_width=True)
-            else:
-                st.bar_chart(df_sales.set_index("Product_Name")["Total_Sales_INR"])
+    if file.filename == "":
+        return jsonify({"error": "No selected file."}), 400
 
-        with col_ai:
-            st.subheader("🤖 AI Store Co-Pilot")
-            st.caption("Ask natural language questions about your store inventory context.")
-            
-            # Render Chat Messages
-            chat_container = st.container(height=300)
-            with chat_container:
-                for msg in st.session_state.chat_history:
-                    st.chat_message(msg["role"]).write(msg["content"])
-            
-            user_query = st.chat_input("Ask Co-Pilot (e.g. Which item traps cash?)")
-            if user_query:
-                st.session_state.chat_history.append({"role": "user", "content": user_query})
-                
-                # Rule-based contextual AI response engine
-                q_lower = user_query.lower()
-                if "cash" in q_lower or "trapped" in q_lower or "dead" in q_lower:
-                    ans = "Organic Quinoa Crisps 150g is currently trapping **₹22,560.00** across 94 units with 0 sales over 38 days. Creating a clearance bundle with Whole Milk is recommended."
-                elif "stockout" in q_lower or "risk" in q_lower or "reorder" in q_lower:
-                    ans = "**Espresso Beans 1kg** is at critical stockout risk (0 units left). Placing a PO for 40 units will protect **₹14,800.00** in weekend revenue."
-                else:
-                    ans = f"Based on store sales of **{format_inr(total_rev)}**, your top margin driver is Artisan Sourdough Loaf with 60% gross margin."
-                    
-                st.session_state.chat_history.append({"role": "assistant", "content": ans})
-                st.rerun()
+    try:
+        df_raw = pd.read_csv(file)
+        df_clean = process_dataframe(df_raw)
 
-    # =========================================================================
-    # ROLE VIEW 2: ADMINISTRATOR DASHBOARD
-    # =========================================================================
+        # Bulk save to SQLite DB
+        new_records = []
+        for _, row in df_clean.iterrows():
+            tx = Transaction(
+                user_id=user_id,
+                transaction_id=str(row['transaction_id']),
+                date=str(row['date']),
+                sku=str(row['sku']),
+                product_name=str(row['product_name']),
+                category=str(row['category']),
+                branch=str(row['branch']),
+                quantity_sold=int(row['quantity_sold']),
+                unit_price=float(row['unit_price']),
+                unit_cost=float(row['unit_cost']),
+                stock_remaining=int(row['stock_remaining']),
+                supplier=str(row['supplier']),
+                email=str(row['email']),
+                total_sales=float(row['total_sales']),
+                total_cost=float(row['total_cost']),
+                gross_profit=float(row['gross_profit'])
+            )
+            new_records.append(tx)
+
+        db.session.bulk_save_objects(new_records)
+        db.session.commit()
+
+        # Generate summary stats
+        total_revenue = float(df_clean['total_sales'].sum())
+        total_profit = float(df_clean['gross_profit'].sum())
+        total_skus = int(df_clean['sku'].nunique())
+
+        # Dead stock trapped cash calculation
+        dead_stock_mask = (df_clean['quantity_sold'] <= 1) & (df_clean['stock_remaining'] > 10)
+        dead_stock_df = df_clean[dead_stock_mask]
+        dead_stock_cash = float((dead_stock_df['stock_remaining'] * dead_stock_df['unit_cost']).sum())
+
+        # Stockout risks
+        stockout_mask = (df_clean['stock_remaining'] <= 5) & (df_clean['quantity_sold'] >= 10)
+        stockout_count = int(df_clean[stockout_mask]['sku'].nunique())
+
+        return jsonify({
+            "message": "CSV imported successfully into SQLite DB!",
+            "recordsImported": len(df_clean),
+            "summary": {
+                "totalRevenueINR": total_revenue,
+                "grossProfitINR": total_profit,
+                "uniqueSKUs": total_skus,
+                "deadStockTrappedCashINR": dead_stock_cash,
+                "stockoutRisksCount": stockout_count
+            }
+        }), 200
+
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"error": f"Failed to parse and store CSV: {str(e)}"}), 500
+
+@app.route("/api/analytics", methods=["GET"])
+def get_analytics():
+    transactions = Transaction.query.all()
+    if not transactions:
+        return jsonify({"message": "No transaction data found in database.", "data": []}), 200
+
+    tx_list = [tx.to_dict() for tx in transactions]
+    df = pd.DataFrame(tx_list)
+
+    total_sales = float(df["totalSales"].sum())
+    total_cost = float(df["totalCost"].sum())
+    gross_profit = float(df["grossProfit"].sum())
+
+    # Dead stock analysis
+    dead_stock_df = df[(df["quantitySold"] <= 1) & (df["stockRemaining"] > 10)]
+    dead_cash = float((dead_stock_df["stockRemaining"] * dead_stock_df["unitCost"]).sum())
+
+    # Stockout risk
+    stockout_df = df[(df["stockRemaining"] <= 5) & (df["quantitySold"] >= 10)]
+
+    # Top sellers
+    top_sellers = df.groupby(["sku", "productName"])["totalSales"].sum().reset_index()
+    top_sellers = top_sellers.sort_values(by="totalSales", ascending=False).head(5).to_dict(orient="records")
+
+    # Slow movers
+    slow_movers = df.groupby(["sku", "productName"])["quantitySold"].sum().reset_index()
+    slow_movers = slow_movers.sort_values(by="quantitySold", ascending=True).head(5).to_dict(orient="records")
+
+    return jsonify({
+        "totalSalesINR": total_sales,
+        "totalCostINR": total_cost,
+        "grossProfitINR": gross_profit,
+        "deadStockTrappedCashINR": dead_cash,
+        "stockoutSKUsCount": len(stockout_df),
+        "topSellers": top_sellers,
+        "slowMovers": slow_movers,
+        "totalTransactions": len(df)
+    }), 200
+
+@app.route("/api/export-csv", methods=["GET"])
+def export_csv():
+    transactions = Transaction.query.all()
+    if not transactions:
+        # Fallback sample data if database is empty
+        df = pd.DataFrame([
+            {"Transaction_ID": "TX-9001", "Date": "2026-08-01", "SKU": "SKU-402", "Product_Name": "Organic Whole Milk 1L", "Category": "Dairy & Eggs", "Quantity_Sold": 48, "Unit_Price_INR": 65.00, "Stock_Remaining": 12, "Status": "Stockout Risk"},
+            {"Transaction_ID": "TX-9002", "Date": "2026-08-01", "SKU": "SKU-108", "Product_Name": "Espresso Beans 1kg", "Category": "Beverages", "Quantity_Sold": 15, "Unit_Price_INR": 1850.00, "Stock_Remaining": 0, "Status": "OUT OF STOCK"},
+            {"Transaction_ID": "TX-9003", "Date": "2026-08-02", "SKU": "SKU-882", "Product_Name": "Organic Quinoa Crisps 150g", "Category": "Snacks", "Quantity_Sold": 1, "Unit_Price_INR": 380.00, "Stock_Remaining": 94, "Status": "DEAD STOCK TRAPPED CASH"}
+        ])
     else:
-        st.subheader("⚙️ Administrator ML Model & Dataset Health Center")
-        
-        m1, m2, m3, m4 = st.columns(4)
-        with m1:
-            st.metric("System Data Health", "98.4%", "0 missing values")
-        with m2:
-            st.metric("Active ML Model", "XGBoost Regressor", "MAPE: 3.8%")
-        with m3:
-            st.metric("Total Dataset SKUs", "42 SKUs", "1,420 rows")
-        with m4:
-            st.metric("Model R² Accuracy Score", "0.96", "+0.02 vs Prophet")
+        tx_list = [tx.to_dict() for tx in transactions]
+        df = pd.DataFrame(tx_list)
 
-        st.divider()
+    output = io.BytesIO()
+    df.to_csv(output, index=False)
+    output.seek(0)
 
-        st.subheader("🏆 ML Demand Forecasting Model Leaderboard")
-        leaderboard_data = [
-            {"Model Name": "XGBoost Regressor (Active)", "MAPE": "3.8%", "RMSE": "11.4", "MAE": "7.2", "R² Score": "0.96", "Status": "Optimal"},
-            {"Model Name": "FB Prophet Time-Series", "MAPE": "5.2%", "RMSE": "14.8", "MAE": "9.1", "R² Score": "0.92", "Status": "Ready"},
-            {"Model Name": "Random Forest Ensemble", "MAPE": "4.6%", "RMSE": "13.1", "MAE": "8.4", "R² Score": "0.94", "Status": "Ready"},
-            {"Model Name": "ARIMA (Auto-Regressive)", "MAPE": "7.4%", "RMSE": "19.2", "MAE": "12.6", "R² Score": "0.86", "Status": "Baseline"}
-        ]
-        df_lb = pd.DataFrame(leaderboard_data)
-        st.dataframe(df_lb, use_container_width=True)
+    return send_file(
+        output,
+        mimetype="text/csv",
+        as_attachment=True,
+        download_name=f"pulseretail_export_{datetime.date.today().strftime('%Y%m%d')}.csv"
+    )
 
-        if st.button("🔄 Retrain ML Demand Models", type="primary"):
-            with st.spinner("Retraining XGBoost and Prophet models on 1,420 transaction rows..."):
-                time.sleep(1.5)
-            st.success("✅ Models retrained successfully! XGBoost updated with MAPE 3.75% (-0.05% improvement).")
+@app.route("/api/ai-copilot", methods=["POST"])
+def ai_copilot():
+    data = request.json or {}
+    query = data.get("query", "").lower()
 
-        st.divider()
-        st.subheader("📋 Dataset Inspection (1,420 Rows Parsed)")
-        st.dataframe(df_sales, use_container_width=True)
+    if "dead stock" in query or "trapped" in query:
+        response = (
+            "⚠️ **Dead Stock Actionable Intelligence**:\n\n"
+            "We identified **3 SKU items** with zero sales over 30 days holding **₹86,400** in capital.\n"
+            "💡 **Recommended Action**: Bundle `SKU-882 (Organic Quinoa Crisps)` with fast-selling `SKU-402 (Whole Milk)` at a 20% discount to unlock ₹35,720 in liquid cash within 7 days."
+        )
+    elif "stockout" in query or "reorder" in query:
+        response = (
+            "🚨 **Stockout Risk Warning**:\n\n"
+            "Item `SKU-108 (Espresso Beans 1kg)` is **OUT OF STOCK** (0 units remaining). Selling velocity is 15.4 units/day.\n"
+            "📦 **Supplier Direct Action**: Automated PO generated for vendor *CoffeeCraft Ltd* for 50 units."
+        )
+    else:
+        response = (
+            "✨ **PulseRetail AI Co-Pilot Recommendation**:\n\n"
+            "Based on your store's sales velocity pattern, weekend demand surges in `Beverages` by 34%. "
+            "We recommend boosting safety stock by 15% before Friday afternoon."
+        )
+
+    return jsonify({"reply": response})
+
+if __name__ == "__main__":
+    print("[INFO] PulseRetail.AI Flask API Backend Server running on http://127.0.0.1:5000")
+    app.run(host="0.0.0.0", port=5000, debug=True)

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, Lock, ShieldCheck, CheckCircle2, AlertCircle, Key, LogIn, Eye, EyeOff, Hash, Sparkles } from 'lucide-react';
+import { registerUser, loginUser } from '../services/api';
 
 /**
  * SHA-256 Password Hashing Utility using Web Crypto API.
@@ -108,29 +109,28 @@ export default function LoginModal({ currentRole, onSelectRole, onLoginSuccess, 
         return;
       }
 
-      // Save user profile to localStorage
       try {
-        const existingUsers = JSON.parse(localStorage.getItem('pulseretail_users') || '[]');
-        const newUser = {
+        const res = await registerUser({
           fullName,
           storeName: storeName || 'My Kirana Store',
           email,
-          role: currentRole,
-          createdAt: new Date().toISOString()
-        };
-        existingUsers.push(newUser);
-        localStorage.setItem('pulseretail_users', JSON.stringify(existingUsers));
+          password,
+          role: currentRole
+        });
+        setSuccessMessage(`Account created successfully in SQLite for ${fullName}! Logging in...`);
+        setTimeout(() => {
+          onLoginSuccess(currentRole);
+        }, 800);
       } catch (err) {
-        console.log('Saved to memory');
+        setErrorMessage(err.message || 'Registration failed.');
       }
-
-      setSuccessMessage(`Account created successfully for ${fullName}! Logging in...`);
-      setTimeout(() => {
-        onLoginSuccess(currentRole);
-      }, 800);
     } else {
-      // Trigger login success to grant access to dashboard!
-      onLoginSuccess(currentRole);
+      try {
+        await loginUser({ email, password });
+        onLoginSuccess(currentRole);
+      } catch (err) {
+        setErrorMessage(err.message || 'Login failed.');
+      }
     }
   };
 
